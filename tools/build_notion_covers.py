@@ -3,7 +3,8 @@
 
 Run from anywhere:
     python3 tools/build_notion_covers.py
-It writes assets/notion/covers/<name>.svg, one per scene in SCENES.
+It writes assets/notion/covers/<name>.svg, one per scene in SCENES, and the
+project page icons in NEW_ICONS to assets/notion/icons/.
 
 Each cover is a 240x64-cell night scene (4 px per cell) drawn with the world map's
 palette, sprites and SMIL helpers from build_worldmap.py. Notion crops a cover to a
@@ -19,7 +20,8 @@ from pathlib import Path
 
 sys.dont_write_bytecode = True     # importing the map tool should not leave tools/__pycache__ behind
 from build_worldmap import (CLAUDE_ARMS, CLAUDE_EYES, CLAUDE_LEGS, FONT, ICONS, PALETTES, TRAVELER, Canvas,
-                            claude_frame, codex_frame, draw_text, frames_for, group, outlined, svg_paths, tree)
+                            claude_frame, codex_frame, draw_text, frames_for, group, outlined, svg_paths, text_width, tree,
+                            build_page_icon)
 
 ROOT = Path(__file__).resolve().parent.parent
 OUT = ROOT / "assets" / "notion" / "covers"
@@ -1795,6 +1797,270 @@ def scene_misc():
                  "one after another.")
 
 
+# ---------------------------------------------------------------- H-nets and leGamer
+
+LOWER = {   # 5x7 lowercase letters for the project titles and the example text
+    "e": [".....", ".....", ".###.", "#...#", "#####", "#....", ".###."],
+    "n": [".....", ".....", "####.", "#...#", "#...#", "#...#", "#...#"],
+    "t": [".#...", ".#...", "####.", ".#...", ".#...", ".#...", "..##."],
+    "s": [".....", ".....", ".####", "#....", ".###.", "....#", "####."],
+    "l": ["##.", ".#.", ".#.", ".#.", ".#.", ".#.", "###"],
+    "a": [".....", ".....", ".###.", "....#", ".####", "#...#", ".####"],
+    "r": [".....", ".....", "#.##.", "##..#", "#....", "#....", "#...."],
+    "o": [".....", ".....", ".###.", "#...#", "#...#", "#...#", ".###."],
+    "w": [".....", ".....", "#...#", "#...#", "#.#.#", "#.#.#", ".#.#."],
+    "d": ["....#", "....#", ".####", "#...#", "#...#", "#...#", ".####"],
+    "h": ["#....", "#....", "####.", "#...#", "#...#", "#...#", "#...#"],
+    "m": [".....", ".....", "##.#.", "#.#.#", "#.#.#", "#...#", "#...#"],
+    "7": ["#####", "....#", "...#.", "..#..", ".#...", ".#...", ".#..."],
+    "8": [".###.", "#...#", "#...#", ".###.", "#...#", "#...#", ".###."],
+    "9": [".###.", "#...#", "#...#", ".####", "....#", "...#.", ".###."],
+}
+for _ch, _rows in LOWER.items():
+    FONT.setdefault(_ch, _rows)
+
+NEW_ICONS = {   # 14x14 page icons for the two projects
+    "hnets": [   # byte tiles merge into chunks and chunks into one block
+        "llllllllllllll",
+        "oooooooooooooo",
+        "oooooooooooooo",
+        "oooooooooooooo",
+        "vvvvvvvvvvvvvv",
+        "..............",
+        "gggggg..gggggg",
+        "gggggg..gggggg",
+        "gggggg..gggggg",
+        "..............",
+        "bbbQQQ..bbbQQQ",
+        "bbbQQQ..bbbQQQ",
+        "bbbQQQ..bbbQQQ",
+        "bbbQQQ..bbbQQQ",
+    ],
+    "legamer": [   # a game controller with a red record dot
+        "...........rr.",
+        "..........rrrr",
+        "..........rrrr",
+        "...........rr.",
+        "..............",
+        "..mmmmmmmmmm..",
+        ".mmmmmmmmmmmm.",
+        "mmmKmmmmmmmymm",
+        "mmKKKmmmmmbmgm",
+        "mmmKmmmmmmmomm",
+        "MMMMMMMMMMMMMM",
+        ".mmmm....mmmm.",
+        ".mmm......mmm.",
+        "..mm......mm..",
+    ],
+}
+ICONS.update(NEW_ICONS)
+
+
+def title(c, text, cx, y=3):
+    """The project title in the 5x7 pixel font, centred on cell cx."""
+    draw_text(c, text, cx - text_width(text) // 2, y, "text")
+
+
+def word_label(text, x, y, w, col):
+    """Half-size text centred in a box of width w whose left edge is x, as SVG."""
+    return half_text(text, x + w / 2 - text_width(text) / 4, y, col)
+
+
+def outline_box(x, y, w, h, col="white"):
+    c = Canvas()
+    for rx, ry, rw, rh in ((x - 1, y - 1, w + 2, 1), (x - 1, y + h, w + 2, 1), (x - 1, y, 1, h), (x + w, y, 1, h)):
+        c.rect(rx, ry, rw, rh, col)
+    return c
+
+
+def scene_hnets():
+    """H-nets: 'hello world' becomes byte tiles, tiles merge into chunks level by level, then decode back to text."""
+    dur = 12.0
+    s = Scene("h-nets", dur, keep_clear=(52, 192))
+    c = s.base
+    c.merge(traveler(54, 47))
+    title(c, "H-nets", 125)
+    c.box(68, 14, 114, 40, "panel", "metal_d")
+    text = "hello world"
+    hexes = ["68", "65", "6C", "6C", "6F", "20", "77", "6F", "72", "6C", "64"]
+    tx = lambda i: 84 + 8 * i
+    rows = {3: 17, 2: 25, 1: 33, 0: 41}
+    for lv in (1, 2, 3):                              # lanes and level labels
+        c.rect(83, rows[lv], 89, 6, "win")
+        s.layers.append(half_text(f"L{lv}", 72, rows[lv] + 1.25, "sub"))
+    c.rect(83, rows[0], 89, 6, "win")
+    reset = 1.2
+    for i, ch in enumerate(text):                     # the text row: white while encoding, green once decoded
+        if ch == " ":
+            continue
+        x = tx(i) + 3.5 - text_width(ch) / 4
+        s.layers.append(shown_inner(dur, half_text(ch, x, 48.5, "text"), [(reset, 10.4)], raw=True))
+        s.layers.append(shown_inner(dur, half_text(ch, x, 48.5, "green"), [(0.0, reset), (10.4, dur)], raw=True))
+    for i, hx in enumerate(hexes):                    # byte tiles pop in one by one, flash when decoded
+        t_in, t_flash = 1.6 + 0.15 * i, 9.4 + 0.08 * i
+        for col, ink, spans in (("codex_d", "white", [(0.0, reset), (t_in, t_flash), (t_flash + 0.25, dur)]),
+                                ("lit", "K", [(t_flash, t_flash + 0.25)])):
+            tile = Canvas()
+            tile.rect(tx(i), rows[0], 7, 6, col)
+            s.show(tile, spans)
+            s.layers.append(shown_inner(dur, half_text(hx, tx(i) + 0.75, rows[0] + 1.25, ink), spans, raw=True))
+    marks = Canvas()                                  # chunk boundaries sit in the gaps between tiles
+    for b in (1, 4, 7):
+        marks.rect(tx(b) + 7, rows[0] - 1, 1, 8, "lit")
+    s.show(marks, [(3.4, 7.0)])
+    levels = {1: [(0, 1), (2, 4), (5, 7), (8, 10)], 2: [(0, 4), (5, 10)], 3: [(0, 10)]}
+    colours = {1: ["blue", "green"], 2: ["yellow", "orange"], 3: ["red"]}
+    rise = {1: 4.2, 2: 5.4, 3: 6.6}
+    flash = {3: 8.0, 2: 8.5, 1: 9.0}
+    for lv, chunks in levels.items():
+        for n, (a, b) in enumerate(chunks):
+            x, y, w = tx(a), rows[lv], 8 * (b - a) + 7
+            blk = Canvas()
+            blk.box(x, y, w, 6, colours[lv][n % len(colours[lv])], "K")
+            label = word_label(text[a:b + 1].strip(), x, y + 1.25, w, "K")
+            t = rise[lv]
+            cells = [(0.0, (0, 0)), (reset, (0, 8)), (t, (0, 8)), (t + 0.12, (0, 5)), (t + 0.24, (0, 2)),
+                     (t + 0.36, (0, 0))]
+            s.move_frames(blk, cells, inner=label, spans=[(0.0, reset), (t, dur)])
+            s.show(outline_box(x, y, w, 6), [(flash[lv], flash[lv] + 0.4)])
+    for lv in (1, 2, 3):                              # chevrons: up while chunks form, down while decoding
+        y = rows[lv] + 6
+        up, down = Canvas(), Canvas()
+        for cv, dy, col in ((up, (0, 1, 1), "sub"), (down, (1, 0, 0), "lit")):
+            for dx, ddy in zip((1, 0, 2), dy):
+                cv.set(176 + dx, y + ddy, col)
+        s.show(up, [(rise[lv] - 0.05, 8.0)])
+        s.show(down, [(flash[lv], 10.4)])
+    calm = on_ground(claude_dj("dot", "down", 0), 190, 47)
+    yay = on_ground(claude_dj("happy", "down", 1), 190, 47)
+    s.timeline([(0.0, yay), (reset, calm), (10.4, yay)])
+    return s.svg("H-nets",
+                 "Pixel-art night scene: the text hello world is split into eleven UTF-8 byte tiles on a panel, "
+                 "boundary marks group the bytes into chunks, and the chunks rise through levels L1, L2 and L3 "
+                 "until one block holds the whole text. A decode pulse then runs back down level by level, each "
+                 "byte tile flashes and the text turns green again. The portfolio owner stands on the left; "
+                 "Claude in headphones cheers on the right.")
+
+
+def scene_legamer():
+    """leGamer: a monitor records a platform game (REC), frames and key presses go to a dataset shelf, a robot hand plays."""
+    dur, cycle_len, reset = 14.0, 3.5, 0.8
+    s = Scene("legamer", dur, keep_clear=(52, 192))
+    c = s.base
+    c.merge(traveler(54, 47))
+    title(c, "leGamer", 123, 1)
+    c.box(64, 14, 36, 24, "screen", "metal_d")        # monitor with the game and its tray bar
+    c.rect(65, 15, 34, 15, "blue")
+    c.rect(65, 30, 34, 1, "green")
+    c.rect(65, 31, 34, 2, "leaf_d")
+    c.rect(65, 33, 34, 4, "wall_d")
+    c.rect(68, 17, 5, 1, "white")
+    c.rect(70, 16, 4, 1, "white")
+    c.rect(92, 20, 2, 2, "yellow")
+    c.rect(80, 27, 3, 3, "red")
+    c.set(80, 28, "K")
+    c.set(82, 28, "K")
+    for x in (90, 92, 94):
+        c.set(x, 34, "sub")
+    c.rect(76, 34, 2, 2, "metal_d")
+    c.rect(80, 38, 6, 3, "metal_d")
+    c.box(76, 41, 14, 2, "metal", "K")
+    c.rect(62, 45, 46, 2, "wood")                     # desk, keyboard
+    c.rect(64, 47, 2, 3, "wood_d")
+    c.rect(104, 47, 2, 3, "wood_d")
+    c.rect(84, 43, 22, 2, "metal")
+    for x in range(85, 105, 2):
+        c.set(x, 43, "metal_d")
+    pedestal = Canvas()                               # robot arm base
+    pedestal.box(110, 34, 7, 12, "metal_d", "K")
+    pedestal.rect(108, 46, 11, 1, "metal")
+    c.merge(pedestal)
+    s.layers.append(half_text("REC", 66, 33.2, "sub"))
+    rec_on = [(0.0, 0.5)] + [(reset + 0.8 * k, reset + 0.8 * k + 0.5) for k in range(7)]
+    rec = Canvas()
+    rec.rect(76, 34, 2, 2, "red")
+    s.show(rec, rec_on)
+    s.layers.append(shown_inner(dur, half_text("REC", 66, 33.2, "red"), rec_on, raw=True))
+    hero = Canvas()                                   # the game hero: runs, jumps the red blob, four laps
+    hero.sprite([".yy.", "yKyy", "yyyy", ".yy."], 0, 0)
+    cells = []
+    for k in range(int(dur / cycle_len)):
+        u = 0.0
+        while u < cycle_len - 1e-9:
+            run = min(u, 3.0) / 3.0
+            dy = 0
+            if 1.2 <= u < 1.8:
+                dy = -round(5 * (1 - ((u - 1.5) / 0.3) ** 2))
+            cells.append((k * cycle_len + u, (67 + round(24 * run), 26 + dy)))
+            u += 0.125
+    s.move_frames(hero, cells)
+    jumps = [(1.2, 1.8), (4.7, 5.3), (8.2, 8.8), (11.7, 12.3)]
+    def keys(spans_d, spans_s, col):
+        for x, w, spans in ((89, 3, spans_d), (95, 9, spans_s)):
+            k = Canvas()
+            k.rect(x, 43, w, 2, col)
+            s.show(k, spans)
+    keys([(0.8, 1.2), (1.8, 4.7), (5.3, 6.2)], [(1.2, 1.8), (4.7, 5.3)], "lit")           # the player records
+    keys([(8.8, 11.7), (12.3, dur), (0.0, reset)], [(8.4, 8.8), (11.7, 12.3)], "laser")   # the robot replays
+    strip = Canvas()                                  # frames -> MP4 strip
+    strip.box(124, 15, 27, 9, "K", "metal_d")
+    for x in range(125, 150, 2):
+        strip.set(x, 16, "wall_d")
+        strip.set(x, 22, "wall_d")
+    s.base.merge(strip)
+    s.layers.append(half_text("MP4", 124, 11.5, "sub"))
+    s.layers.append(half_text("KEYS", 124, 25.3, "sub"))
+    c.box(124, 29, 27, 16, "panel", "metal_d")        # key presses -> table rows
+    c.rect(125, 30, 25, 2, "codex_d")
+    times = [1.8, 3.0, 4.2, 5.4]
+    for k, t in enumerate(times):
+        fr = Canvas()
+        fx = 126 + 6 * k
+        fr.rect(fx, 17, 5, 5, "blue")
+        fr.rect(fx, 21, 5, 1, "green")
+        fr.set(fx + 1 + k % 3, 20, "yellow")
+        s.show(fr, [(0.0, reset), (t, dur)])
+        row = Canvas()
+        ry = 33 + 3 * k
+        row.rect(126, ry, 6, 2, "sub")
+        row.rect(134, ry, 3 + 3 * (k % 2), 2, "lit")
+        row.rect(144, ry, 4, 2, "metal")
+        s.show(row, [(0.0, reset), (t + 0.2, dur)])
+    shelf = Canvas()                                  # dataset shelf
+    shelf.rect(156, 20, 27, 1, "wood")
+    shelf.rect(156, 28, 27, 1, "wood")
+    shelf.rect(156, 40, 27, 1, "wood")
+    shelf.rect(156, 21, 1, 19, "wood_d")
+    shelf.rect(182, 21, 1, 19, "wood_d")
+    c.merge(shelf)
+    s.layers.append(half_text("DATASET", 158, 14.5, "sub"))
+    targets = [(158, 23), (165, 23), (172, 23), (158, 35), (165, 35)]
+    for k, (col, tgt) in enumerate(zip(["blue", "green", "yellow", "orange", "red"], targets)):
+        box = Canvas()
+        box.box(0, 0, 6, 5, col, "K")
+        box.rect(1, 1, 4, 1, "white")
+        t0 = 6.3 + 0.15 * k
+        start = (131, 36)
+        cells = [(0.0, tgt), (t0, start)]
+        for j in range(1, 13):
+            u = ease("out", j / 12)
+            cells.append((t0 + 1.2 * j / 12, (round(start[0] + (tgt[0] - start[0]) * u),
+                                               round(start[1] + (tgt[1] - start[1]) * u - 8 * (1 - (2 * u - 1) ** 2)))))
+        s.move_frames(box, cells, spans=[(0.0, reset), (t0, dur)])
+    arm ={k: arm_frame((113, 36), w, 12, 11, "closed" if k != "up" else "open", col="metal")
+           for k, w in (("d", (91, 40)), ("s", (99, 40)), ("up", (103, 29)))}
+    s.timeline([(0.0, arm["d"]), (reset, arm["up"]), (8.4, arm["s"]), (8.8, arm["d"]), (11.7, arm["s"]),
+                (12.3, arm["d"])])
+    calm = on_ground(claude_dj("dot", "down", 0), 192, 47)
+    yay = on_ground(claude_dj("happy", "down", 1), 192, 47)
+    s.timeline([(0.0, yay), (reset, calm), (9.0, yay)])
+    return s.svg("leGamer",
+                 "Pixel-art night scene: a monitor shows a small platform game while a red REC dot blinks in its "
+                 "tray bar; video frames fill an MP4 strip and key presses fill a table, then boxes of data slide "
+                 "onto a dataset shelf. A robot arm then presses the keys and plays the same game by itself. The "
+                 "portfolio owner stands on the left; Claude in headphones cheers on the right.")
+
+
 SCENES = {
     "v2i": scene_v2i,
     "llm-video-lens": scene_video_lens,
@@ -1820,6 +2086,8 @@ SCENES = {
     "notes-xai": scene_xai,
     "notes-radar": scene_radar,
     "notes-misc": scene_misc,
+    "h-nets": scene_hnets,
+    "legamer": scene_legamer,
 }
 
 
@@ -1833,6 +2101,13 @@ def main():
         path = OUT / f"{name}.svg"
         path.write_text(svg)
         print(f"{path.relative_to(ROOT)}: {len(svg.encode()) / 1024:.1f} KB")
+    icons = ROOT / "assets" / "notion" / "icons"
+    for name in NEW_ICONS:
+        if only and name not in only:
+            continue
+        path = icons / f"{name}.svg"
+        path.write_text(build_page_icon(name))
+        print(f"{path.relative_to(ROOT)}: {path.stat().st_size / 1024:.1f} KB")
 
 
 if __name__ == "__main__":
