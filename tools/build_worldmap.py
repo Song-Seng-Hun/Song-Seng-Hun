@@ -1758,6 +1758,105 @@ def build_icon():
             f'height="{15 * u}" shape-rendering="crispEdges">{svg_paths(f, pal, unit=u, ox=2 * u)}</svg>\n')
 
 
+PAD = [
+    ".mmmmmmm.",
+    "mmmMmmmgm",
+    "mmMMMmrmm",
+    "mmmMmmmmm",
+]
+HNET_TIERS = (  # bottom to top: (y, [(x, width), ...]), every block is 3 cells tall
+    (20, [(15, 4), (20, 4), (25, 4), (30, 4)]),
+    (16, [(17, 7), (25, 7)]),
+    (12, [(20, 9)]),
+)
+
+
+def tile_hnets(c, amb, pal):
+    """Byte blocks merge tier by tier into one top dot; the tiers light up bottom to top."""
+    base = Canvas()
+    for y, blocks in HNET_TIERS:
+        for x, w in blocks:
+            base.rect(x, y, w, 3, "metal_d")
+            base.rect(x, y, w, 1, "metal")
+    for x, y in ((18, 19), (21, 19), (26, 19), (31, 19), (21, 15), (27, 15)):
+        base.set(x, y, "metal_d")
+    base.rect(24, 9, 1, 3, "metal_d")
+    halo = Canvas()   # the brain always glows softly; the sequence brightens it
+    for j in range(2, 13):
+        for i in range(19, 30):
+            if abs(i - 24) + abs(j - 7) <= 2:
+                halo.set(i, j, "glow")
+    c.merge(halo)
+    dot = [(24, 6), (23, 7), (24, 7), (25, 7), (24, 8)]
+    c.merge(outlined(base))
+    for xy in dot:   # no outline: a ring around a plus shape reads as a checkerboard
+        c.set(*xy, "lit")
+    marks = {(16, 2), (18, 1), (21, 1), (22, 2), (26, 2), (27, 1), (30, 1), (32, 2), (33, 1)}
+    marks |= {(15, 2), (20, 2)}
+    for x, y in marks:
+        c.set(x, 20 + y, "metal")
+    dur = 3.6
+    steps = [(0.05, 0.0), (0.2, 1.0), (0.35, 2.0), (0.55, 3.0)]
+    for start, k in steps:
+        vals, kt = "0;0;1;1;0;0", f"0;{start:g};{start + 0.08:g};0.8;0.9;1"
+        glow = Canvas()
+        if k < 3:
+            y, blocks = HNET_TIERS[int(k)]
+            for x, w in blocks:
+                glow.rect(x, y + 1, w, 2, "lit")
+            for x, j in marks:
+                if k == 0:
+                    del glow.px[(x, 20 + j)]
+        else:
+            for xy in dot:
+                glow.set(*xy, "white")
+            bright = Canvas()
+            for j in range(1, 14):
+                for i in range(18, 31):
+                    if abs(i - 24) + abs(j - 7) <= 4:
+                        bright.set(i, j, "glow")
+            amb.append(group(svg_paths(bright, pal), loop("opacity", dur, vals, kt, discrete=False), opacity=0))
+        amb.append(group(svg_paths(glow, pal), loop("opacity", dur, vals, kt, discrete=False), opacity=0))
+
+
+def tile_legamer(c, amb, pal):
+    """Monitor with a tiny game and a blinking REC dot, a gamepad in front, a model box beside it."""
+    mon = Canvas()
+    mon.rect(13, 10, 12, 9, "metal_d")
+    mon.rect(14, 11, 10, 7, "screen")
+    mon.rect(14, 16, 10, 1, "green")
+    mon.rect(14, 17, 10, 1, "path")
+    mon.rect(16, 13, 2, 1, "skin")
+    mon.rect(16, 14, 2, 2, "orange")
+    mon.set(21, 14, "yellow")
+    mon.set(19, 12, "glyph")
+    mon.rect(18, 19, 2, 1, "metal_d")
+    mon.rect(16, 20, 6, 1, "metal_d")
+    c.merge(outlined(mon))
+    pad = Canvas()
+    pad.sprite(PAD, 14, 22)
+    c.merge(outlined(pad))
+    box = Canvas()
+    box.rect(30, 15, 8, 7, "metal_d")
+    box.rect(31, 16, 6, 5, "screen")
+    for x, y in ((32, 17), (32, 19), (35, 18)):
+        box.set(x, y, "glyph")
+    box.set(33, 18, "teal")
+    box.set(34, 18, "teal")
+    c.merge(outlined(box))
+    rec = Canvas()
+    rec.rect(22, 12, 2, 2, "red")
+    amb.append(group(svg_paths(rec, pal), loop("opacity", 1.4, "1;0", "0;0.6"), opacity=1))
+    dot = Canvas()
+    dot.set(25, 14, "yellow")
+    kt = "0;0.2;0.4;0.6;0.8"
+    move = ";".join(f"{i * P} {i * P}" for i in range(5))
+    for begin in (0, 0.8):
+        anim = (loop("transform", 1.6, move, kt, begin=begin, translate=True)
+                + loop("opacity", 1.6, "1;1;1;1;0", kt, begin=begin))
+        amb.append(group(svg_paths(dot, pal), anim, opacity=0 if begin else 1))
+
+
 def build_tile(kind):
     """A small night scene with one map building, for portfolio cards."""
     pal = PALETTES["dark"]
@@ -1810,6 +1909,10 @@ def build_tile(kind):
                     bars.rect(x, 16 - hgt, 1, 2 * hgt + 1, "teal")
             vals = ";".join("1" if j == k else "0" for j in range(len(frames)))
             amb.append(group(svg_paths(bars, pal), loop("opacity", 1.6, vals, kt), opacity=0 if k else 1))
+    elif kind == "hnets":
+        tile_hnets(c, amb, pal)
+    elif kind == "legamer":
+        tile_legamer(c, amb, pal)
     else:
         {"vision": region_vision, "robots": region_robots}[kind](c, lit, amb, pal, 25, 24)
     for lc in lit:
@@ -1924,7 +2027,7 @@ def main():
             notion.mkdir(exist_ok=True)
             (notion / "cover.svg").write_text(build_cover(svg))
             (notion / "icon.svg").write_text(build_icon())
-            for kind in ("vision", "robots", "trophy", "voice", "chip"):
+            for kind in ("vision", "robots", "trophy", "voice", "chip", "hnets", "legamer"):
                 (notion / f"tile-{kind}.svg").write_text(build_tile(kind))
             icons = notion / "icons"
             icons.mkdir(exist_ok=True)
